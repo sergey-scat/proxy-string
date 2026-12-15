@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.jpg" alt="proxy-string logo" width="220" />
+  <img src="https://raw.githubusercontent.com/sergey-scat/proxy-string/main/assets/logo.jpg" alt="proxy-string logo" width="220" />
 </p>
 
 <h1 align="center">proxy-string</h1>
