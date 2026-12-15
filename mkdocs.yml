@@ -81,6 +81,7 @@ nav:
       - Supported Formats: guides/formats.md
       - Modifying Proxies: guides/evolution.md
       - Client Integrations: guides/integrations.md
+  - Comparison: comparison.md
   - API Reference:
       - ProxyServer: reference/proxy-server.md
       - Enumerations: reference/enums.md
