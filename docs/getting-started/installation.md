@@ -59,8 +59,8 @@ When URL parsing is invoked, `proxy-string` checks available engines and automat
 You can check which backend is currently active at runtime:
 
 ```python
-from proxy_string.whatwg_url import BACKEND_NAME
+from proxy_string.whatwg_url import CURRENT_BACKEND
 
-print(f"Active WHATWG URL backend: {BACKEND_NAME}")
+print(f"Active WHATWG URL backend: {CURRENT_BACKEND}")
 ```
 

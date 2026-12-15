@@ -27,13 +27,14 @@ When URL schemes `socks4a` or `socks5h` are passed:
 
 ## Formatted Strings (`from_string`)
 
-Parse common colon-separated or at-separated strings:
+Parse common colon-, at-, or pipe-separated strings:
 
 ```python
 from proxy_string import ProxyServer, ProxyServerProtocol, ProxyStringFormat
 
 # Format detected automatically
 p1 = ProxyServer.from_string("10.0.0.1:8080:admin:pass")
+p_pipe = ProxyServer.from_string("admin:pass|10.0.0.1:8080")
 
 # With explicit protocol (default protocol is HTTP if unspecified)
 p2 = ProxyServer.from_string(

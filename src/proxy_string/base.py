@@ -1,11 +1,12 @@
 """Main ProxyServer data class and conversion methods."""
 
 import json
-from collections.abc import AsyncGenerator, Generator, Mapping
+import string
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from contextlib import suppress
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
-from typing import Any, Literal, Self, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, overload
 
 import aiofiles
 from attrs import evolve, field, frozen, validators
@@ -22,6 +23,10 @@ from .exceptions import (
 )
 from .parsers import PROXY_STRING_FORMATS, detect_possible_formats, parse_proxy_string
 from .whatwg_url import decode_idna, parse_url
+
+if TYPE_CHECKING:
+    from pydantic import GetCoreSchemaHandler
+    from pydantic_core import CoreSchema
 
 SupportedPackage = Literal[
     "aiohttp",
@@ -66,6 +71,21 @@ def _check_for_protocol_support(
         )
 
 
+def _convert_protocol(value: ProxyServerProtocol | str) -> ProxyServerProtocol:
+    """Normalizes standard protocol strings to ProxyServerProtocol.
+
+    Extended schemes ('socks4a', 'socks5h') and invalid inputs are passed through
+    to field validation and post-init URL parsing so existing error types and
+    remote_dns inference remain unchanged.
+    """
+    if isinstance(value, ProxyServerProtocol):
+        return value
+    if isinstance(value, str):
+        with suppress(ValueError):
+            return ProxyServerProtocol(value.lower())
+    return cast(ProxyServerProtocol, value)
+
+
 def _validate_protocol(inst: Any, attr: Any, value: ProxyServerProtocol) -> None:
     """Validates that protocol argument is a string or ProxyServerProtocol.
 
@@ -81,6 +101,54 @@ def _validate_protocol(inst: Any, attr: Any, value: ProxyServerProtocol) -> None
         raise TypeError(
             f"'{attr.name}' must be str or ProxyServerProtocol (got {value!r})."
         )
+
+
+_TEMPLATE_FORMATTER = string.Formatter()
+
+
+class _ProxyTemplateMapping:
+    """Lazy mapping of ProxyServer fields for custom format templates."""
+
+    _RESOLVERS: ClassVar[dict[str, Callable[["ProxyServer"], str | int]]] = {
+        "host": lambda p: p.host,
+        "port": lambda p: p.port,
+        "username": lambda p: p.username or "",
+        "password": lambda p: p.password or "",
+        "protocol": lambda p: p.protocol.value,
+        "scheme": lambda p: url_tools.get_scheme(
+            p.protocol, p.remote_dns, socks_ext=True
+        ),
+        "origin": lambda p: p.origin,
+        "url": lambda p: p.url,
+    }
+
+    def __init__(self, proxy: "ProxyServer") -> None:
+        self._proxy = proxy
+
+    def __getitem__(self, key: str) -> str | int:
+        return self._RESOLVERS[key](self._proxy)
+
+
+def _validate_template(template: str) -> None:
+    """Validates template placeholders against allowed ProxyServer fields."""
+    for _, field_name, format_spec, _ in _TEMPLATE_FORMATTER.parse(template):
+        if field_name is None:
+            continue
+        if not field_name or "." in field_name or "[" in field_name:
+            raise ValueError(
+                f"Invalid placeholder {field_name!r} in proxy format template: "
+                f"{template!r}."
+            )
+        if field_name not in _ProxyTemplateMapping._RESOLVERS:
+            raise ValueError(
+                f"Unknown placeholder {field_name!r} in proxy format template: "
+                f"{template!r}."
+            )
+        if format_spec and "{" in format_spec:
+            raise ValueError(
+                "Nested placeholders are not supported in proxy format template: "
+                f"{template!r}."
+            )
 
 
 @frozen
@@ -115,6 +183,7 @@ class ProxyServer:
     )
     protocol: ProxyServerProtocol = field(
         default=ProxyServerProtocol.HTTP,
+        converter=_convert_protocol,
         validator=_validate_protocol,
         eq=True,
         hash=True,
@@ -305,6 +374,83 @@ class ProxyServer:
     def __str__(self) -> str:
         """Returns the URL representation of the proxy server."""
         return self.to_url()
+
+    def __format__(self, format_spec: str) -> str:
+        """Formats the proxy server using a ProxyStringFormat preset or template.
+
+        Args:
+            format_spec: Empty string (returns ``str(self)``), a ProxyStringFormat
+                value, or a custom ``{...}`` format template.
+
+        Returns:
+            str: Formatted proxy string.
+        """
+        if not format_spec:
+            return str(self)
+        return self.to_string(format_spec)
+
+    @classmethod
+    def _validate_pydantic_str(cls, value: str) -> Self:
+        try:
+            return cls.from_string(value)
+        except (ProxyStringError, TypeError) as exc:
+            raise ValueError(str(exc)) from exc
+
+    @classmethod
+    def _validate_pydantic_dict(cls, value: Mapping[str, Any]) -> Self:
+        try:
+            return cls.from_dict(value)
+        except (ProxyStringError, TypeError) as exc:
+            raise ValueError(str(exc)) from exc
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls,
+        source_type: Any,
+        handler: "GetCoreSchemaHandler",
+    ) -> "CoreSchema":
+        """Builds a Pydantic v2 core schema for validating and serializing ProxyServer.
+
+        Args:
+            source_type: Annotated source type passed by Pydantic.
+            handler: Schema generation handler provided by Pydantic.
+
+        Returns:
+            CoreSchema: Core schema supporting ProxyServer, str, and dict inputs
+                and URL string serialization in JSON mode.
+        """
+        from pydantic_core import core_schema
+
+        str_schema = core_schema.chain_schema(
+            [
+                core_schema.str_schema(),
+                core_schema.no_info_plain_validator_function(
+                    cls._validate_pydantic_str
+                ),
+            ]
+        )
+        dict_schema = core_schema.chain_schema(
+            [
+                core_schema.dict_schema(),
+                core_schema.no_info_plain_validator_function(
+                    cls._validate_pydantic_dict
+                ),
+            ]
+        )
+        json_schema = core_schema.union_schema([str_schema, dict_schema])
+        python_schema = core_schema.union_schema(
+            [core_schema.is_instance_schema(cls), str_schema, dict_schema]
+        )
+        serialization = core_schema.plain_serializer_function_ser_schema(
+            lambda v: v.to_url(),
+            return_schema=core_schema.str_schema(),
+            when_used="json-unless-none",
+        )
+        return core_schema.json_or_python_schema(
+            json_schema=json_schema,
+            python_schema=python_schema,
+            serialization=serialization,
+        )
 
     @classmethod
     def from_dict(cls, input_dict: Mapping[str, Any]) -> Self:
@@ -542,21 +688,24 @@ class ProxyServer:
 
     def to_string(
         self,
-        string_format: ProxyStringFormat | None = None,
+        string_format: ProxyStringFormat | str | None = None,
     ) -> str:
-        """Formats the proxy server into a specified or auto-selected string format.
+        """Formats the proxy server into a specified preset or custom template.
 
         Args:
-            string_format: Format template from ProxyStringFormat. If None,
-                defaults to HOST_PORT_USER_PASS when credentials are present,
-                otherwise HOST_PORT.
+            string_format: Format preset from ProxyStringFormat (or its string value),
+                or a custom template string using placeholders ``{host}``, ``{port}``,
+                ``{username}``, ``{password}``, ``{protocol}``, ``{scheme}``,
+                ``{origin}``, or ``{url}``. If None, defaults to HOST_PORT_USER_PASS
+                when credentials are present, otherwise HOST_PORT.
 
         Returns:
             str: Formatted proxy string.
-        """
-        if string_format is ProxyStringFormat.URL:
-            return self.to_url()
 
+        Raises:
+            ValueError: If string_format is neither a recognized ProxyStringFormat
+                nor a valid ``{...}`` template, or references an unknown placeholder.
+        """
         if string_format is None:
             string_format = (
                 ProxyStringFormat.HOST_PORT_USER_PASS
@@ -564,13 +713,25 @@ class ProxyServer:
                 else ProxyStringFormat.HOST_PORT
             )
 
-        format_str = PROXY_STRING_FORMATS[string_format]
-        return format_str.format(
-            host=self.host,
-            port=self.port,
-            username=self.username or "",
-            password=self.password or "",
-        )
+        if string_format == ProxyStringFormat.URL:
+            return self.to_url()
+
+        if string_format in PROXY_STRING_FORMATS:
+            format_str = PROXY_STRING_FORMATS[ProxyStringFormat(string_format)]
+            return format_str.format(
+                host=self.host,
+                port=self.port,
+                username=self.username or "",
+                password=self.password or "",
+            )
+
+        if "{" not in string_format:
+            raise ValueError(
+                f"Unsupported proxy format or template: {string_format!r}."
+            )
+
+        _validate_template(string_format)
+        return string_format.format_map(_ProxyTemplateMapping(self))
 
     def to_url(self, socks_ext: bool = True, exclude_credentials: bool = False) -> str:
         """Serializes proxy server to URL string.
