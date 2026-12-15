@@ -32,10 +32,11 @@ Supports **HTTP**, **HTTPS**, **SOCKS4**, and **SOCKS5** (including remote DNS s
 - **Multi-Protocol Support**: Full support for HTTP, HTTPS, SOCKS4, and SOCKS5. Automatically maps `socks4a` and `socks5h` schemes to remote DNS resolution and enforces protocol constraints (such as SOCKS4 IPv6 network restrictions).
 - **Flexible Parsing**:
     - Full URLs (e.g. `http://user:pass@192.168.1.1:8080`, `socks5h://...`).
-    - Standard text formats (`host:port`, `user:pass:host:port`, `host:port@user:pass`, etc.) with automatic format detection.
+    - Standard text formats (`host:port`, `user:pass:host:port`, `host:port@user:pass`, `user:pass|host:port`, `host|port|user|pass`, etc.) with automatic format detection.
     - Dictionaries (`from_dict`) and JSON strings (`from_json`).
     - Batch parsing from text files: synchronous (`from_file`) and asynchronous (`from_file_async`) generators with comment and whitespace filtering.
-- **Immutable & Safe**: Data objects are frozen (`@attrs.frozen`), hashable, and comparable. Strict validation for ports (`0..65535`), protocols, and hostnames.
+- **Custom Output Formatting**: Export via `ProxyStringFormat` presets, custom `{...}` template placeholders in `to_string()`, and Python `format()` / f-string support (`__format__`).
+- **Type-Safe & Pydantic v2 Ready**: Ships a PEP 561 `py.typed` marker, `@attrs.frozen` immutable instances, strict port/protocol validation, and native Pydantic v2 `BaseModel` validation and JSON serialization with zero mandatory `pydantic` runtime dependency.
 - **Evolution Methods**: Convenient `with_*` methods (`with_host`, `with_port`, `with_protocol`, `with_creds`, etc.) returning modified immutable copies.
 - **Third-Party Client Integration**: Built-in `prepare_for()` method returning ready-to-use proxy configuration structures for `requests`, `httpx`, `httpx2`, `aiohttp`, `playwright`, `urllib`, `urllib3`, `pycurl`, and `curl_cffi`, strictly type-checked via `SupportedPackage` Literal.
 

@@ -1,8 +1,11 @@
 """Unit tests for the ProxyServer base class."""
 
 import json
+import subprocess
+import sys
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -19,6 +22,8 @@ from proxy_string import (
     ProxyStringFormat,
     UnsupportedPackageError,
 )
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic_settings import BaseSettings
 
 SCHEMES = ("http", "https", "socks4", "socks5", "socks4a", "socks5h")
 PROTOCOL_BY_SCHEME = {
@@ -238,6 +243,26 @@ def test_proxy_server_equality_different_attributes_not_equal(
             ProxyStringFormat.HOST_PORT_AT_USER_PASS,
             {"host": "proxy.com", "port": 3128, "user": "user", "pass": "pass"},
         ),
+        (
+            "user:pass|proxy.com:3128",
+            ProxyStringFormat.USER_PASS_PIPE_HOST_PORT,
+            {"host": "proxy.com", "port": 3128, "user": "user", "pass": "pass"},
+        ),
+        (
+            "proxy.com:3128|user:pass",
+            ProxyStringFormat.HOST_PORT_PIPE_USER_PASS,
+            {"host": "proxy.com", "port": 3128, "user": "user", "pass": "pass"},
+        ),
+        (
+            "proxy.com|3128|user|pass",
+            ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+            {"host": "proxy.com", "port": 3128, "user": "user", "pass": "pass"},
+        ),
+        (
+            "user|pass|proxy.com|3128",
+            ProxyStringFormat.USER_PIPE_PASS_PIPE_HOST_PIPE_PORT,
+            {"host": "proxy.com", "port": 3128, "user": "user", "pass": "pass"},
+        ),
     ],
 )
 def test_from_string_all_formats_creates_proxy_server(
@@ -442,6 +467,16 @@ async def test_from_file_async_invalid_rows_ignore_mode_skips_errors(
         (ProxyStringFormat.USER_PASS_AT_HOST_PORT, "user:pass@proxy.com:8080"),
         (ProxyStringFormat.HOST_PORT_USER_PASS, "proxy.com:8080:user:pass"),
         (ProxyStringFormat.HOST_PORT_AT_USER_PASS, "proxy.com:8080@user:pass"),
+        (ProxyStringFormat.USER_PASS_PIPE_HOST_PORT, "user:pass|proxy.com:8080"),
+        (ProxyStringFormat.HOST_PORT_PIPE_USER_PASS, "proxy.com:8080|user:pass"),
+        (
+            ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+            "proxy.com|8080|user|pass",
+        ),
+        (
+            ProxyStringFormat.USER_PIPE_PASS_PIPE_HOST_PIPE_PORT,
+            "user|pass|proxy.com|8080",
+        ),
         (ProxyStringFormat.URL, "http://user:pass@proxy.com:8080"),
     ],
 )
@@ -1103,6 +1138,10 @@ def test_proxy_string_format_values_match_string_templates() -> None:
     assert ProxyStringFormat.USER_PASS_AT_HOST_PORT == "user:pass@host:port"
     assert ProxyStringFormat.HOST_PORT_USER_PASS == "host:port:user:pass"
     assert ProxyStringFormat.HOST_PORT_AT_USER_PASS == "host:port@user:pass"
+    assert ProxyStringFormat.USER_PASS_PIPE_HOST_PORT == "user:pass|host:port"
+    assert ProxyStringFormat.HOST_PORT_PIPE_USER_PASS == "host:port|user:pass"
+    assert ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS == "host|port|user|pass"
+    assert ProxyStringFormat.USER_PIPE_PASS_PIPE_HOST_PIPE_PORT == "user|pass|host|port"
     assert isinstance(ProxyStringFormat.URL, str)
 
 
@@ -1219,3 +1258,287 @@ def test_prepare_for_overloads_return_expected_types(
     httpx_res: str = proxy.prepare_for("httpx")
     assert isinstance(httpx_res, str)
     assert httpx_res == "http://user:pwd@proxy.com:8080"
+
+
+@pytest.mark.parametrize(
+    "pipe_str",
+    [
+        "user:pass|proxy.com:8080",
+        "proxy.com:8080|user:pass",
+        "proxy.com|8080|user|pass",
+        "user|pass|proxy.com|8080",
+    ],
+)
+def test_from_string_pipe_formats_parsed_correctly(
+    pipe_str: str,
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests ProxyServer.from_string parses all pipe-delimited proxy formats."""
+    proxy = proxy_server_class.from_string(pipe_str)
+    assert proxy.host == "proxy.com"
+    assert proxy.port == 8080
+    assert proxy.username == "user"
+    assert proxy.password == "pass"
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("url", "socks5h://user:pass@proxy.com:1080"),
+        ("host:port", "proxy.com:1080"),
+        ("{protocol}://{host}:{port}", "socks5://proxy.com:1080"),
+        (
+            "{scheme}://{username}:{password}@{host}:{port}",
+            "socks5h://user:pass@proxy.com:1080",
+        ),
+        ("{origin}", "socks5h://proxy.com:1080"),
+        ("{url}", "socks5h://user:pass@proxy.com:1080"),
+        ("{host}|{port}|{username}|{password}", "proxy.com|1080|user|pass"),
+        ("{port:05d}", "01080"),
+        ("{host!r}", "'proxy.com'"),
+        ("{{literal}}", "{literal}"),
+    ],
+)
+def test_to_string_custom_templates_formatted_correctly(
+    template: str,
+    expected: str,
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests to_string supports string format names and custom template placeholders."""
+    proxy = proxy_server_class(
+        host="proxy.com",
+        port=1080,
+        protocol="socks5",
+        username="user",
+        password="pass",
+        remote_dns=True,
+    )
+    assert proxy.to_string(template) == expected
+
+
+def test_to_string_custom_template_none_credentials_rendered_as_empty_strings(
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests custom templates render missing credentials as empty strings."""
+    proxy = proxy_server_class(host="proxy.com", port=8080)
+    assert proxy.to_string("{host}:{port}:{username}:{password}") == "proxy.com:8080::"
+
+
+def test_to_string_custom_template_ipv6_origin_and_url(
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests custom templates render IPv6 origin and url with proper brackets."""
+    proxy = proxy_server_class(
+        host="2001:db8::1",
+        port=1080,
+        protocol="socks5",
+        username="user",
+        password="pass",
+    )
+    assert proxy.to_string("{origin}") == "socks5://[2001:db8::1]:1080"
+    assert proxy.to_string("{url}") == "socks5://user:pass@[2001:db8::1]:1080"
+
+
+@pytest.mark.parametrize(
+    "bad_template",
+    [
+        "",
+        "host_port",
+        "unknown",
+        "{}",
+        "{unknown}",
+        "{host",
+        "{host}}",
+        "{host.missing}",
+        "{host[999]}",
+        "{host.__class__}",
+        "{port:bad}",
+        "{port:{host}}",
+        "{host!x}",
+    ],
+)
+def test_to_string_invalid_template_raises_value_error(
+    bad_template: str,
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests to_string raises ValueError for unknown formats or bad templates."""
+    proxy = proxy_server_class(host="proxy.com", port=8080)
+    with pytest.raises(ValueError):
+        proxy.to_string(bad_template)
+
+
+def test_format_dunder_supports_empty_presets_and_templates(
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests __format__ handles empty spec, presets, templates, and invalid specs."""
+    proxy = proxy_server_class(
+        host="proxy.com",
+        port=1080,
+        protocol="socks5",
+        username="user",
+        password="pass",
+        remote_dns=True,
+    )
+    assert f"{proxy}" == str(proxy)
+    assert f"{proxy:host:port}" == "proxy.com:1080"
+    assert f"{proxy:url}" == proxy.url
+    assert format(proxy, "{scheme}://{host}:{port}") == "socks5h://proxy.com:1080"
+    with pytest.raises(ValueError):
+        format(proxy, "bad_spec")
+
+
+def test_pydantic_model_validates_and_serializes_proxy_server(
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests Pydantic v2 BaseModel validation, serialization, and JSON schema."""
+
+    class ConfigModel(BaseModel):
+        proxy: ProxyServer
+        backup: ProxyServer | None = None
+
+    direct = proxy_server_class.from_url("socks5h://user:p%40ss@proxy.com:1080")
+    m_direct = ConfigModel(proxy=direct)
+    m_str = ConfigModel.model_validate(
+        {"proxy": "socks5h://user:p%40ss@proxy.com:1080"}
+    )
+    m_pipe = ConfigModel.model_validate({"proxy": "user:pass|proxy.com:8080"})
+    m_dict = ConfigModel.model_validate(
+        {
+            "proxy": {
+                "host": "proxy.com",
+                "port": 1080,
+                "scheme": "socks5h",
+                "username": "user",
+                "password": "p@ss",
+            }
+        }
+    )
+
+    assert m_direct.proxy == direct
+    assert m_str.proxy == direct
+    assert m_dict.proxy == direct
+    assert m_pipe.proxy.to_url() == "http://user:pass@proxy.com:8080"
+
+    dumped_python = m_direct.model_dump()
+    assert isinstance(dumped_python["proxy"], ProxyServer)
+    assert dumped_python["backup"] is None
+
+    dumped_json_mode = m_direct.model_dump(mode="json")
+    assert dumped_json_mode == {
+        "proxy": "socks5h://user:p%40ss@proxy.com:1080",
+        "backup": None,
+    }
+
+    json_payload = m_direct.model_dump_json()
+    assert (
+        json_payload == '{"proxy":"socks5h://user:p%40ss@proxy.com:1080","backup":null}'
+    )
+    roundtrip = ConfigModel.model_validate_json(json_payload)
+    assert roundtrip == m_direct
+
+    val_schema = ConfigModel.model_json_schema(mode="validation")
+    assert "anyOf" in val_schema["properties"]["proxy"]
+    ser_schema = ConfigModel.model_json_schema(mode="serialization")
+    assert ser_schema["properties"]["proxy"]["type"] == "string"
+
+
+@pytest.mark.parametrize(
+    "bad_input",
+    [
+        "not_a_proxy",
+        "socks4://[2001:db8::1]:1080",
+        {"port": 8080},
+        {"host": ""},
+        {"host": "proxy.com", "port": 99999},
+        {"host": "proxy.com", "port": "bad"},
+        {"host": "proxy.com", "protocol": "ftp"},
+        {"host": "proxy.com", "protocol": 123},
+        12345,
+    ],
+)
+def test_pydantic_model_invalid_proxy_raises_validation_error(
+    bad_input: Any,
+) -> None:
+    """Tests Pydantic v2 wraps ProxyStringError and invalid types as ValidationError."""
+
+    class ConfigModel(BaseModel):
+        proxy: ProxyServer
+
+    with pytest.raises(ValidationError):
+        ConfigModel.model_validate({"proxy": bad_input})
+
+
+def test_pydantic_type_adapter_mapping_and_json_dict_payload(
+    proxy_server_class: type[ProxyServer],
+) -> None:
+    """Tests TypeAdapter, MappingProxyType, and JSON object payload validation."""
+
+    class ConfigModel(BaseModel):
+        proxy: ProxyServer
+
+    adapter = TypeAdapter(ProxyServer)
+    parsed = adapter.validate_python(
+        MappingProxyType({"host": "proxy.com", "port": 8080})
+    )
+    assert parsed == proxy_server_class(host="proxy.com", port=8080)
+    assert adapter.dump_python(parsed) == parsed
+    assert adapter.dump_json(parsed) == b'"http://proxy.com:8080"'
+    assert "anyOf" in adapter.json_schema(mode="validation")
+    assert adapter.json_schema(mode="serialization")["type"] == "string"
+
+    from_json_str = adapter.validate_json('"user:pass|proxy.com:8080"')
+    assert from_json_str.to_url() == "http://user:pass@proxy.com:8080"
+
+    from_json_dict = ConfigModel.model_validate_json(
+        '{"proxy":{"host":"proxy.com","port":1080,"scheme":"socks5h"}}'
+    )
+    assert from_json_dict.proxy.protocol is ProxyServerProtocol.SOCKS5
+    assert from_json_dict.proxy.remote_dns is True
+
+
+def test_pydantic_settings_loads_proxy_server_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tests pydantic-settings BaseSettings parses ProxyServer from env variables."""
+
+    class EnvSettings(BaseSettings):
+        proxy: ProxyServer
+        backup: ProxyServer | None = None
+        pool: list[ProxyServer] = []
+
+    monkeypatch.setenv("PROXY", "socks5h://user:pass@10.0.0.1:1080")
+    monkeypatch.setenv("BACKUP", "user:pass|10.0.0.2:8080")
+    monkeypatch.setenv(
+        "POOL",
+        '["http://10.0.0.3:8080", {"host": "10.0.0.4", "port": 3128}]',
+    )
+
+    settings = EnvSettings()
+    assert settings.proxy.to_url() == "socks5h://user:pass@10.0.0.1:1080"
+    assert settings.backup is not None
+    assert settings.backup.to_url() == "http://user:pass@10.0.0.2:8080"
+    assert [p.to_url() for p in settings.pool] == [
+        "http://10.0.0.3:8080",
+        "http://10.0.0.4:3128",
+    ]
+
+
+def test_import_proxy_string_without_pydantic_installed_succeeds() -> None:
+    """Tests proxy_string imports and works when pydantic is unavailable."""
+    script = (
+        "import sys; "
+        "sys.modules['pydantic'] = None; "
+        "sys.modules['pydantic_core'] = None; "
+        "import proxy_string; "
+        "p = proxy_string.ProxyServer.from_string('user:pass|1.2.3.4:8080'); "
+        "assert p.to_url() == 'http://user:pass@1.2.3.4:8080'"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_py_typed_marker_present_in_package() -> None:
+    """Tests PEP 561 py.typed marker file exists inside proxy_string package."""
+    import proxy_string
+
+    marker = Path(proxy_string.__file__).with_name("py.typed")
+    assert marker.is_file()

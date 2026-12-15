@@ -366,6 +366,46 @@ class TestStringParsers:
                 },
             ),
             (
+                "user:pass|1.2.3.4:8080",
+                ProxyStringFormat.USER_PASS_PIPE_HOST_PORT,
+                {
+                    "host": "1.2.3.4",
+                    "port": 8080,
+                    "username": "user",
+                    "password": "pass",
+                },
+            ),
+            (
+                "1.2.3.4:8080|user:pass",
+                ProxyStringFormat.HOST_PORT_PIPE_USER_PASS,
+                {
+                    "host": "1.2.3.4",
+                    "port": 8080,
+                    "username": "user",
+                    "password": "pass",
+                },
+            ),
+            (
+                "1.2.3.4|8080|user|pass",
+                ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+                {
+                    "host": "1.2.3.4",
+                    "port": 8080,
+                    "username": "user",
+                    "password": "pass",
+                },
+            ),
+            (
+                "user|pass|1.2.3.4|8080",
+                ProxyStringFormat.USER_PIPE_PASS_PIPE_HOST_PIPE_PORT,
+                {
+                    "host": "1.2.3.4",
+                    "port": 8080,
+                    "username": "user",
+                    "password": "pass",
+                },
+            ),
+            (
                 "[2001:db8::1]:8080",
                 ProxyStringFormat.HOST_PORT,
                 {
@@ -421,6 +461,16 @@ class TestStringParsers:
             ("http://proxy.com:8080", ProxyStringFormat.URL),
             ("user:pass@proxy.com:8080", ProxyStringFormat.USER_PASS_AT_HOST_PORT),
             ("proxy.com:8080@user:pass", ProxyStringFormat.HOST_PORT_AT_USER_PASS),
+            ("user:pass|proxy.com:8080", ProxyStringFormat.USER_PASS_PIPE_HOST_PORT),
+            ("proxy.com:8080|user:pass", ProxyStringFormat.HOST_PORT_PIPE_USER_PASS),
+            (
+                "proxy.com|8080|user|pass",
+                ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+            ),
+            (
+                "user|pass|proxy.com|8080",
+                ProxyStringFormat.USER_PIPE_PASS_PIPE_HOST_PIPE_PORT,
+            ),
             ("proxy.com:8080", ProxyStringFormat.HOST_PORT),
             ("user:pass:proxy.com:8080", ProxyStringFormat.USER_PASS_HOST_PORT),
             ("[2001:db8::1]:8080", ProxyStringFormat.HOST_PORT),
@@ -445,6 +495,9 @@ class TestStringParsers:
             "http://",
             "invalid://bad url",
             "user:pass@invalid:99999",
+            "1.2.3.4|8080",
+            "1.2.3.4|8080|user|p|ss",
+            "1.2.3.4|99999|user|pass",
         ],
     )
     def test_detect_possible_formats_unparseable_strings_return_empty_tuple(
@@ -491,6 +544,142 @@ class TestStringParsers:
         matches = detect_possible_formats("   1.2.3.4:8080   ")
         assert len(matches) > 0
         assert matches[0][0] is ProxyStringFormat.HOST_PORT
+
+    @pytest.mark.parametrize(
+        ("proxy_str", "expected_fmt", "expected_host", "expected_port", "user", "pw"),
+        [
+            (
+                "[2001:db8::1]:8080|user:pass",
+                ProxyStringFormat.HOST_PORT_PIPE_USER_PASS,
+                "[2001:db8::1]",
+                8080,
+                "user",
+                "pass",
+            ),
+            (
+                "[2001:db8::1]|8080|user|pass",
+                ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+                "[2001:db8::1]",
+                8080,
+                "user",
+                "pass",
+            ),
+            (
+                "2001:db8::1|8080|user|pass",
+                ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+                "2001:db8::1",
+                8080,
+                "user",
+                "pass",
+            ),
+            (
+                "1.2.3.4|8080||",
+                ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+                "1.2.3.4",
+                8080,
+                None,
+                None,
+            ),
+            (
+                "1.2.3.4:8080|user:",
+                ProxyStringFormat.HOST_PORT_PIPE_USER_PASS,
+                "1.2.3.4",
+                8080,
+                "user",
+                "",
+            ),
+            (
+                "user:p|ss@1.2.3.4:8080",
+                ProxyStringFormat.USER_PASS_AT_HOST_PORT,
+                "1.2.3.4",
+                8080,
+                "user",
+                "p|ss",
+            ),
+            (
+                "1.2.3.4|8080|user:1|p@ss",
+                ProxyStringFormat.HOST_PIPE_PORT_PIPE_USER_PIPE_PASS,
+                "1.2.3.4",
+                8080,
+                "user:1",
+                "p@ss",
+            ),
+            (
+                "1.2.3.4:8080:user:p|ss",
+                ProxyStringFormat.HOST_PORT_USER_PASS,
+                "1.2.3.4",
+                8080,
+                "user",
+                "p|ss",
+            ),
+            (
+                "user:p|ss:1.2.3.4:8080",
+                ProxyStringFormat.USER_PASS_HOST_PORT,
+                "1.2.3.4",
+                8080,
+                "user",
+                "p|ss",
+            ),
+            (
+                "alice@corp.com:secret|1.2.3.4:8080",
+                ProxyStringFormat.USER_PASS_PIPE_HOST_PORT,
+                "1.2.3.4",
+                8080,
+                "alice@corp.com",
+                "secret",
+            ),
+            (
+                "1.2.3.4:8080|alice:p@ss",
+                ProxyStringFormat.HOST_PORT_PIPE_USER_PASS,
+                "1.2.3.4",
+                8080,
+                "alice",
+                "p@ss",
+            ),
+            (
+                "user|p@ss|1.2.3.4|8080",
+                ProxyStringFormat.USER_PIPE_PASS_PIPE_HOST_PIPE_PORT,
+                "1.2.3.4",
+                8080,
+                "user",
+                "p@ss",
+            ),
+            (
+                ":|1.2.3.4:8080",
+                ProxyStringFormat.USER_PASS_PIPE_HOST_PORT,
+                "1.2.3.4",
+                8080,
+                None,
+                None,
+            ),
+            (
+                "user:pass|[2001:db8::1]:8080",
+                ProxyStringFormat.USER_PASS_PIPE_HOST_PORT,
+                "[2001:db8::1]",
+                8080,
+                "user",
+                "pass",
+            ),
+        ],
+    )
+    def test_detect_possible_formats_pipe_edge_cases_parsed_correctly(
+        self,
+        proxy_str: str,
+        expected_fmt: ProxyStringFormat,
+        expected_host: str,
+        expected_port: int,
+        user: str | None,
+        pw: str | None,
+    ) -> None:
+        """Tests pipe delimiter edge cases, IPv6, and pipe inside '@' passwords."""
+        matches = detect_possible_formats(proxy_str)
+        assert len(matches) > 0
+        fmt, data = matches[0]
+        assert fmt is expected_fmt
+        assert data["host"] == expected_host
+        assert data["port"] == expected_port
+        assert data["username"] == user
+        assert data["password"] == pw
 
 
 def test_ipv6_regex_contains_no_capturing_groups() -> None:

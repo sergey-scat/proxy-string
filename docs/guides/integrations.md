@@ -141,3 +141,29 @@ try:
 except ProtocolNotSupportedError as e:
     print(f"Protocol {e.protocol} is not supported by {e.package_name}")
 ```
+
+---
+
+## Pydantic v2 Integration
+
+`ProxyServer` natively implements `__get_pydantic_core_schema__`, allowing it to be used directly inside Pydantic v2 `BaseModel` and `pydantic-settings` classes without `arbitrary_types_allowed=True` and without adding `pydantic` as a runtime dependency:
+
+- **Validation**: Accepts `ProxyServer` instances, strings (URL or any `ProxyStringFormat` text pattern via `from_string()`), and dictionaries (`from_dict()`). Invalid values raise `pydantic.ValidationError`.
+- **Serialization**: `model_dump()` preserves the `ProxyServer` instance in Python mode, while `model_dump(mode="json")` and `model_dump_json()` serialize it as a proxy URL string (`to_url()`).
+- **`pydantic-settings`**: Single `ProxyServer` fields read plain URL or text-format environment variables directly, while structured fields like `list[ProxyServer]` support JSON arrays of strings or dictionaries.
+
+```python
+from pydantic import BaseModel
+from proxy_string import ProxyServer
+
+
+class ScraperConfig(BaseModel):
+    proxy: ProxyServer
+    backup: ProxyServer | None = None
+
+
+cfg = ScraperConfig.model_validate({"proxy": "socks5h://user:pass@10.0.0.1:1080"})
+print(cfg.proxy.remote_dns)  # True
+print(cfg.model_dump_json())
+# {"proxy":"socks5h://user:pass@10.0.0.1:1080","backup":null}
+```

@@ -37,3 +37,7 @@ class ProxyStringFormat(StrEnum):
     USER_PASS_AT_HOST_PORT = "user:pass@host:port"
     HOST_PORT_USER_PASS = "host:port:user:pass"
     HOST_PORT_AT_USER_PASS = "host:port@user:pass"
+    USER_PASS_PIPE_HOST_PORT = "user:pass|host:port"
+    HOST_PORT_PIPE_USER_PASS = "host:port|user:pass"
+    HOST_PIPE_PORT_PIPE_USER_PIPE_PASS = "host|port|user|pass"
+    USER_PIPE_PASS_PIPE_HOST_PIPE_PORT = "user|pass|host|port"

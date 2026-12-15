@@ -28,8 +28,9 @@
 - **WHATWG URL Standard**: Conforms to modern WHATWG URL standards via pure-Python `pywhatwgurl` with optional high-speed C++ backends (`can-ada`, `ada-url`).
 - **Protocols Supported**: HTTP, HTTPS, SOCKS4, and SOCKS5 (with `socks4a` and `socks5h` remote DNS schemes).
 - **Network Compatibility**: Full support for IPv4, IPv6 (RFC bracketed), UTF-8 Unicode credentials, and IDN / Punycode domain names.
-- **Flexible Ingestion**: Parse from URLs, strings (with format auto-detection), dictionaries, JSON, and text files (sync & async generators).
-- **Immutable & Safe**: Frozen `@attrs.frozen` instances with `with_*` evolution methods and strict port/protocol validation.
+- **Flexible Ingestion**: Parse from URLs, strings (colon, `@`, and `|` formats with auto-detection), dictionaries, JSON, and text files (sync & async generators).
+- **Custom Formatting & Templates**: Export via `ProxyStringFormat` presets, custom `{...}` templates in `to_string()`, or Python's `format()` / f-strings.
+- **Type Safety & Pydantic v2**: PEP 561 `py.typed` marker included, immutable `@attrs.frozen` instances with `with_*` evolution, and native Pydantic v2 `BaseModel` validation/JSON serialization without adding `pydantic` as a runtime dependency.
 - **Client Integrations**: Built-in `prepare_for()` for `requests`, `httpx`, `aiohttp`, `playwright`, `curl_cffi`, and more.
 
 ---
