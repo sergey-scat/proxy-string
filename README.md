@@ -2,8 +2,6 @@
   <img src="https://raw.githubusercontent.com/sergey-scat/proxy-string/main/assets/logo.jpg" alt="proxy-string logo" width="220" />
 </p>
 
-<h1 align="center">proxy-string</h1>
-
 <p align="center">
   <a href="https://sergey-scat.github.io/proxy-string/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-blue.svg" alt="Documentation" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python" /></a>
